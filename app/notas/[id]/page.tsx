@@ -24,6 +24,7 @@ async function Detalle({
           day: "numeric",
           month: "long",
           year: "numeric",
+          timeZone: "America/Mexico_City",
         })}
       </p>
       <div className="mt-6 flex flex-wrap gap-3">

@@ -1,18 +1,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { TablaNotas } from "@/components/TablaNotas";
 import { obtenerNotas } from "@/lib/notas";
 
 async function ListaNotas() {
   const notas = await obtenerNotas();
-  return (
-    <ul className="mt-4 flex flex-col gap-3">
-      {notas.map((nota) => (
-        <li key={nota.id} className="break-words rounded-lg border p-4">
-          <Link href={`/notas/${nota.id}`}>{nota.titulo}</Link>
-        </li>
-      ))}
-    </ul>
-  );
+  return <TablaNotas notas={notas} />;
 }
 
 export default function NotasPage() {
