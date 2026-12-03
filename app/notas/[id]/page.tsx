@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { obtenerNota } from "@/lib/notas";
 
@@ -25,6 +26,23 @@ async function Detalle({
           year: "numeric",
         })}
       </p>
+      <div className="mt-6 flex flex-wrap gap-3">
+        <Link
+          href={`/notas/${nota.id}/editar`}
+          className="rounded border px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          Editar
+        </Link>
+        <Link
+          href={`/notas/${nota.id}/borrar`}
+          className="rounded border border-red-500 px-4 py-2 text-red-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          Borrar
+        </Link>
+      </div>
+      <Link href="/notas" className="mt-4 inline-block underline">
+        Volver a las notas
+      </Link>
     </>
   );
 }
