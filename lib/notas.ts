@@ -13,3 +13,7 @@ export async function obtenerNota(id: number): Promise<Nota | undefined> {
   const [nota] = await db.select().from(notas).where(eq(notas.id, id));
   return nota;
 }
+
+export async function crearNota(datos: { titulo: string; contenido: string }) {
+  await db.insert(notas).values(datos);
+}
