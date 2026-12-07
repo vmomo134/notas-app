@@ -4,6 +4,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { actualizarNota, borrarNota, crearNota } from "@/lib/notas";
+import { requerirUsuario } from "@/lib/sesion";
 import type { EstadoFormulario } from "@/lib/formularios";
 
 // Las coordenadas llegan como texto en campos ocultos; vacío = sin ubicación.
@@ -62,6 +63,7 @@ export async function crearNotaAction(
   _estado: EstadoFormulario,
   formData: FormData,
 ): Promise<EstadoFormulario> {
+  const usuario = await requerirUsuario();
   const valores = leerValores(formData);
   const resultado = esquemaNota.safeParse(leerDatos(formData));
 
@@ -69,7 +71,7 @@ export async function crearNotaAction(
     return { error: resultado.error.issues[0].message, valores };
   }
 
-  await crearNota(resultado.data);
+  await crearNota(usuario.id, resultado.data);
   revalidatePath("/notas");
   redirect("/notas");
 }
@@ -80,6 +82,7 @@ export async function editarNotaAction(
   _estado: EstadoFormulario,
   formData: FormData,
 ): Promise<EstadoFormulario> {
+  const usuario = await requerirUsuario();
   validarId(id);
 
   const valores = leerValores(formData);
@@ -89,7 +92,7 @@ export async function editarNotaAction(
     return { error: resultado.error.issues[0].message, valores };
   }
 
-  const existe = await actualizarNota(id, resultado.data);
+  const existe = await actualizarNota(usuario.id, id, resultado.data);
   if (!existe) {
     throw new Error("Nota no encontrada");
   }
@@ -100,9 +103,10 @@ export async function editarNotaAction(
 }
 
 export async function borrarNotaAction(id: number) {
+  const usuario = await requerirUsuario();
   validarId(id);
 
-  const existia = await borrarNota(id);
+  const existia = await borrarNota(usuario.id, id);
   if (!existia) {
     throw new Error("Nota no encontrada");
   }

@@ -10,12 +10,20 @@ function escaparComodines(texto: string) {
   return texto.replace(/[\\%_]/g, "\\$&");
 }
 
-export async function obtenerNotas(busqueda?: string): Promise<Nota[]> {
+// Todas las consultas reciben el id del usuario y lo incluyen en el where:
+// un usuario nunca puede leer, editar ni borrar las notas de otro.
+export async function obtenerNotas(
+  usuarioId: number,
+  busqueda?: string,
+): Promise<Nota[]> {
   const texto = busqueda?.trim();
-  const noArchivada = eq(notas.archivada, false);
+  const propiasActivas = and(
+    eq(notas.usuarioId, usuarioId),
+    eq(notas.archivada, false),
+  );
 
   if (!texto) {
-    return db.select().from(notas).where(noArchivada).orderBy(notas.id);
+    return db.select().from(notas).where(propiasActivas).orderBy(notas.id);
   }
 
   // ILIKE no distingue mayúsculas de minúsculas; el filtrado ocurre en PostgreSQL.
@@ -25,16 +33,22 @@ export async function obtenerNotas(busqueda?: string): Promise<Nota[]> {
     .from(notas)
     .where(
       and(
-        noArchivada,
+        propiasActivas,
         or(ilike(notas.titulo, patron), ilike(notas.contenido, patron)),
       ),
     )
     .orderBy(notas.id);
 }
 
-export async function obtenerNota(id: number): Promise<Nota | undefined> {
+export async function obtenerNota(
+  usuarioId: number,
+  id: number,
+): Promise<Nota | undefined> {
   if (!Number.isInteger(id)) return undefined;
-  const [nota] = await db.select().from(notas).where(eq(notas.id, id));
+  const [nota] = await db
+    .select()
+    .from(notas)
+    .where(and(eq(notas.id, id), eq(notas.usuarioId, usuarioId)));
   return nota;
 }
 
@@ -45,8 +59,9 @@ export type DatosNota = {
   longitud?: number | null;
 };
 
-export async function crearNota(datos: DatosNota) {
+export async function crearNota(usuarioId: number, datos: DatosNota) {
   await db.insert(notas).values({
+    usuarioId,
     titulo: datos.titulo,
     contenido: datos.contenido,
     latitud: datos.latitud ?? null,
@@ -55,6 +70,7 @@ export async function crearNota(datos: DatosNota) {
 }
 
 export async function actualizarNota(
+  usuarioId: number,
   id: number,
   datos: DatosNota,
 ): Promise<boolean> {
@@ -67,15 +83,18 @@ export async function actualizarNota(
       latitud: datos.latitud ?? null,
       longitud: datos.longitud ?? null,
     })
-    .where(eq(notas.id, id))
+    .where(and(eq(notas.id, id), eq(notas.usuarioId, usuarioId)))
     .returning({ id: notas.id });
   return filas.length > 0;
 }
 
-export async function borrarNota(id: number): Promise<boolean> {
+export async function borrarNota(
+  usuarioId: number,
+  id: number,
+): Promise<boolean> {
   const filas = await db
     .delete(notas)
-    .where(eq(notas.id, id))
+    .where(and(eq(notas.id, id), eq(notas.usuarioId, usuarioId)))
     .returning({ id: notas.id });
   return filas.length > 0;
 }

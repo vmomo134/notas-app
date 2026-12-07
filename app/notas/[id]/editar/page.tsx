@@ -2,14 +2,16 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { FormularioEditarNota } from "@/components/FormularioEditarNota";
 import { obtenerNota } from "@/lib/notas";
+import { requerirUsuario } from "@/lib/sesion";
 
 async function Editor({
   params,
 }: {
   params: PageProps<"/notas/[id]/editar">["params"];
 }) {
+  const usuario = await requerirUsuario();
   const { id } = await params;
-  const nota = await obtenerNota(Number(id));
+  const nota = await obtenerNota(usuario.id, Number(id));
 
   if (!nota) {
     notFound();

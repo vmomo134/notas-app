@@ -3,6 +3,7 @@ import Link from "next/link";
 import { BuscadorNotas } from "@/components/BuscadorNotas";
 import { TablaNotas } from "@/components/TablaNotas";
 import { obtenerNotas } from "@/lib/notas";
+import { requerirUsuario } from "@/lib/sesion";
 
 // searchParams es una promesa: se espera dentro de un componente con Suspense,
 // igual que params en el detalle.
@@ -11,9 +12,10 @@ async function ListaNotas({
 }: {
   searchParams: PageProps<"/notas">["searchParams"];
 }) {
+  const usuario = await requerirUsuario();
   const { q } = await searchParams;
   const busqueda = (typeof q === "string" ? q : "").trim().slice(0, 100);
-  const notas = await obtenerNotas(busqueda);
+  const notas = await obtenerNotas(usuario.id, busqueda);
 
   if (notas.length === 0 && busqueda) {
     return (

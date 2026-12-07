@@ -3,14 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { borrarNotaAction } from "@/app/notas/actions";
 import { obtenerNota } from "@/lib/notas";
+import { requerirUsuario } from "@/lib/sesion";
 
 async function Confirmacion({
   params,
 }: {
   params: PageProps<"/notas/[id]/borrar">["params"];
 }) {
+  const usuario = await requerirUsuario();
   const { id } = await params;
-  const nota = await obtenerNota(Number(id));
+  const nota = await obtenerNota(usuario.id, Number(id));
 
   if (!nota) {
     notFound();
