@@ -1,5 +1,6 @@
 import Link from "next/link";
-import type { Metadata } from "next";
+import { RegistrarServiceWorker } from "@/components/RegistrarServiceWorker";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -17,6 +18,13 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Notas App",
   description: "App de notas creada con Next.js",
+  applicationName: "Notas App",
+  icons: { apple: "/icons/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "Notas", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#2563eb",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -35,6 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     </nav>
     {children}
   </div>
+  <RegistrarServiceWorker />
 </body>
     </html>
   );
