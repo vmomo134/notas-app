@@ -27,6 +27,19 @@ async function Detalle({
           timeZone: "America/Mexico_City",
         })}
       </p>
+      {nota.latitud !== null && nota.longitud !== null && (
+        <p className="mt-2 text-sm">
+          Ubicación:{" "}
+          <a
+            href={`https://www.google.com/maps?q=${nota.latitud},${nota.longitud}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline"
+          >
+            {nota.latitud.toFixed(5)}, {nota.longitud.toFixed(5)}
+          </a>
+        </p>
+      )}
       <div className="mt-6 flex flex-wrap gap-3">
         <Link
           href={`/notas/${nota.id}/editar`}

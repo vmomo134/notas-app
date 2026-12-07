@@ -1,4 +1,12 @@
-import { boolean, integer, pgTable, text, timestamp, varchar } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  doublePrecision,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  varchar,
+} from "drizzle-orm/pg-core";
 
 export const notas = pgTable("notas", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
@@ -6,4 +14,7 @@ export const notas = pgTable("notas", {
   contenido: text().notNull(),
   creadaEn: timestamp("creada_en", { withTimezone: true }).defaultNow().notNull(),
   archivada: boolean().notNull().default(false),
+  // Ubicación opcional (geolocalización del navegador)
+  latitud: doublePrecision(),
+  longitud: doublePrecision(),
 });

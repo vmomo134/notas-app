@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import Link from "next/link";
 import { editarNotaAction } from "@/app/notas/actions";
+import { BotonUbicacion } from "@/components/BotonUbicacion";
 import type { EstadoFormulario } from "@/lib/formularios";
 
 const estadoInicial: EstadoFormulario = { error: null };
@@ -12,7 +13,13 @@ const estadoInicial: EstadoFormulario = { error: null };
 export function FormularioEditarNota({
   nota,
 }: {
-  nota: { id: number; titulo: string; contenido: string };
+  nota: {
+    id: number;
+    titulo: string;
+    contenido: string;
+    latitud: number | null;
+    longitud: number | null;
+  };
 }) {
   const [estado, accion, pendiente] = useActionState(
     editarNotaAction.bind(null, nota.id),
@@ -44,6 +51,10 @@ export function FormularioEditarNota({
         placeholder="Contenido"
         defaultValue={estado.valores?.contenido ?? nota.contenido}
         className="rounded border p-2"
+      />
+      <BotonUbicacion
+        latitudInicial={nota.latitud}
+        longitudInicial={nota.longitud}
       />
       <div className="flex flex-wrap gap-3">
         <button

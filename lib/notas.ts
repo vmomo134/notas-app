@@ -38,17 +38,35 @@ export async function obtenerNota(id: number): Promise<Nota | undefined> {
   return nota;
 }
 
-export async function crearNota(datos: { titulo: string; contenido: string }) {
-  await db.insert(notas).values(datos);
+export type DatosNota = {
+  titulo: string;
+  contenido: string;
+  latitud?: number | null;
+  longitud?: number | null;
+};
+
+export async function crearNota(datos: DatosNota) {
+  await db.insert(notas).values({
+    titulo: datos.titulo,
+    contenido: datos.contenido,
+    latitud: datos.latitud ?? null,
+    longitud: datos.longitud ?? null,
+  });
 }
 
 export async function actualizarNota(
   id: number,
-  datos: { titulo: string; contenido: string },
+  datos: DatosNota,
 ): Promise<boolean> {
+  // creadaEn no se toca: la fecha de creación no cambia al editar.
   const filas = await db
     .update(notas)
-    .set(datos)
+    .set({
+      titulo: datos.titulo,
+      contenido: datos.contenido,
+      latitud: datos.latitud ?? null,
+      longitud: datos.longitud ?? null,
+    })
     .where(eq(notas.id, id))
     .returning({ id: notas.id });
   return filas.length > 0;

@@ -20,7 +20,13 @@ async function Editor({
   return (
     <FormularioEditarNota
       key={nota.id}
-      nota={{ id: nota.id, titulo: nota.titulo, contenido: nota.contenido }}
+      nota={{
+        id: nota.id,
+        titulo: nota.titulo,
+        contenido: nota.contenido,
+        latitud: nota.latitud,
+        longitud: nota.longitud,
+      }}
     />
   );
 }
