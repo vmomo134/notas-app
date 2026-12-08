@@ -13,7 +13,7 @@ export const usuarios = pgTable("usuarios", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
   nombre: varchar({ length: 100 }).notNull(),
   correo: varchar({ length: 255 }).notNull().unique(),
-  // scrypt: "sal:hash" en hexadecimal. Nunca se guarda la contraseña.
+  // scrypt: "v2$N$r$p$sal$hash" (o el formato anterior "sal:hash"). Nunca se guarda la contraseña.
   claveHash: text("clave_hash").notNull(),
   creadoEn: timestamp("creado_en", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -44,4 +44,17 @@ export const notas = pgTable(
       .references(() => usuarios.id, { onDelete: "cascade" }),
   },
   (t) => [index("notas_usuario_id_idx").on(t.usuarioId)],
+);
+
+// Un registro por intento de inicio de sesión fallido. "huella" es el SHA-256 de
+// "correo|ip": así no se guardan correos ni IPs en claro y la clave de límite
+// sigue siendo por correo + IP.
+export const intentosLogin = pgTable(
+  "intentos_login",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    huella: text().notNull(),
+    creadoEn: timestamp("creado_en", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("intentos_login_huella_idx").on(t.huella, t.creadoEn)],
 );

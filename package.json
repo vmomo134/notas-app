@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "tsx --test scripts/pruebas.test.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

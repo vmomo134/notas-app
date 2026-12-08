@@ -1,4 +1,4 @@
-import { and, eq, ilike, or } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notas } from "@/db/schema";
 
@@ -26,16 +26,18 @@ export async function obtenerNotas(
     return db.select().from(notas).where(propiasActivas).orderBy(notas.id);
   }
 
-  // ILIKE no distingue mayúsculas de minúsculas; el filtrado ocurre en PostgreSQL.
+  // ILIKE no distingue mayúsculas de minúsculas y unaccent() quita los acentos
+  // de ambos lados ("cafe" encuentra "Café"). Requiere la extensión unaccent de
+  // PostgreSQL (ver README). El patrón sigue siendo un parámetro, nunca texto
+  // pegado en el SQL, y ya lleva los comodines del usuario escapados.
   const patron = `%${escaparComodines(texto)}%`;
+  const coincide = (columna: typeof notas.titulo | typeof notas.contenido) =>
+    sql`unaccent(${columna}) ILIKE unaccent(${patron})`;
   return db
     .select()
     .from(notas)
     .where(
-      and(
-        propiasActivas,
-        or(ilike(notas.titulo, patron), ilike(notas.contenido, patron)),
-      ),
+      and(propiasActivas, or(coincide(notas.titulo), coincide(notas.contenido))),
     )
     .orderBy(notas.id);
 }
