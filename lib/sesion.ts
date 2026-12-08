@@ -2,7 +2,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { sesiones, usuarios } from "@/db/schema";
 
@@ -51,7 +51,7 @@ export const obtenerUsuarioActual = cache(
       .from(sesiones)
       .innerJoin(usuarios, eq(usuarios.id, sesiones.usuarioId))
       .where(
-        and(eq(sesiones.id, hashToken(token)), gt(sesiones.expiraEn, new Date())),
+        and(eq(sesiones.id, hashToken(token)), gt(sesiones.expiraEn, sql`now()`)),
       );
 
     return fila ?? null;

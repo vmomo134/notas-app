@@ -28,6 +28,7 @@ Proyecto integral de **Tecnologías de Dispositivos Móviles**: app de notas con
 | 6a | Ubicación con geolocalización |
 | 6b | PWA instalable (reto) |
 | 6c | Usuarios y notas por usuario |
+| 7 | Verificación de extremo a extremo y corrección de la sesión |
 
 ## Ejecutar en local
 
@@ -78,6 +79,21 @@ psql -h IP_DE_LA_PC -p 5433 -U postgres -d notas -c \
   "SELECT n.id, u.correo, n.titulo, n.latitud, n.longitud, n.creada_en
      FROM notas n JOIN usuarios u ON u.id = n.usuario_id ORDER BY n.id;"
 ```
+
+## Verificación realizada (etapa 7)
+
+Se probó la versión de producción (`next build` + `next start`) contra PostgreSQL 17 real y un Chromium sin interfaz:
+
+- Registro, inicio y cierre de sesión; token inventado o de sesión cerrada sin acceso.
+- Dos usuarios: cada uno ve solo sus notas; ver, editar o borrar una nota ajena devuelve «Nota no encontrada».
+- Crear, editar y borrar; validación de título en blanco y de coordenadas fuera de rango.
+- Búsqueda con `%` literal y sin distinguir mayúsculas; contador de resultados.
+- Geolocalización con la API del navegador, ubicación guardada y enlace al mapa.
+- Service worker activo, manifest con iconos, página sin conexión y ninguna página de notas en caché.
+
+No se probó en un celular físico, ni desde el cliente A de la red de máquinas virtuales, ni en Docker en Windows; esos pasos se hacen siguiendo las secciones anteriores.
+
+Corrección de esta etapa: `obtenerUsuarioActual` usaba `new Date()` después de leer la cookie y Next.js 16 lo reportaba en producción; ahora la expiración se compara con `now()` de SQL.
 
 ## Seguridad y límites conocidos
 
