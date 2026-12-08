@@ -1,7 +1,7 @@
 import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 import { esIdValido, type Nota } from "@/lib/notas";
-import { obtenerUsuarioActual, type UsuarioActual } from "@/lib/sesion";
+import { obtenerUsuarioDeApi, type UsuarioActual } from "@/lib/sesion";
 
 // Utilidades de la API (app/api/**). Todas las respuestas son JSON, nunca se
 // guardan en caché (son datos privados de cada usuario) y los errores siempre
@@ -137,22 +137,33 @@ export function esObjeto(valor: unknown): valor is Record<string, unknown> {
 export const cuerpoNoEsObjeto = () =>
   errorApi(422, "validacion", "El cuerpo debe ser un objeto JSON");
 
-// Envuelve cada handler: exige sesión (401 en vez de redirigir a /login, porque
-// el cliente de una API no es un navegador) y convierte cualquier fallo
-// inesperado en un 500 genérico, sin detalles internos.
-export async function conSesion(
-  tarea: (usuario: UsuarioActual) => Promise<Response>,
+// Convierte cualquier fallo inesperado en un 500 genérico, sin detalles internos.
+export async function conManejoDeErrores(
+  tarea: () => Promise<Response>,
 ): Promise<Response> {
   try {
-    const usuario = await obtenerUsuarioActual();
-    if (!usuario) {
-      return errorApi(401, "no_autenticado", "Inicia sesión para usar la API");
-    }
-    return await tarea(usuario);
+    return await tarea();
   } catch (error) {
     // No tragarse las señales internas de Next.js (redirecciones, prerender)
     unstable_rethrow(error);
     console.error("Error inesperado en la API", error);
     return errorApi(500, "error_interno", "Error interno del servidor");
   }
+}
+
+export const noAutenticado = () =>
+  errorApi(401, "no_autenticado", "Inicia sesión para usar la API");
+
+// Envuelve cada handler que necesita sesión: la identifica con la cabecera
+// "Authorization: Bearer <token>" (app móvil) o con la cookie (web) y responde
+// 401 en JSON, en vez de redirigir a /login, porque el cliente de una API no es
+// un navegador.
+export function conSesion(
+  tarea: (usuario: UsuarioActual) => Promise<Response>,
+): Promise<Response> {
+  return conManejoDeErrores(async () => {
+    const usuario = await obtenerUsuarioDeApi();
+    if (!usuario) return noAutenticado();
+    return tarea(usuario);
+  });
 }

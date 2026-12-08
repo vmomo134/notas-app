@@ -8,9 +8,10 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { intentosLogin, usuarios } from "@/db/schema";
+import { autenticar } from "@/lib/autenticacion";
 import { hashearClave, necesitaRehash, verificarClave } from "@/lib/clave";
 import {
   MAX_FALLOS,
@@ -31,6 +32,7 @@ const sufijo = randomBytes(4).toString("hex");
 let idA = 0;
 let idB = 0;
 const huellasUsadas: string[] = [];
+const usuariosAuth: number[] = []; // usuarios que crean las pruebas de autenticar
 
 async function crearUsuario(nombre: string): Promise<number> {
   const [u] = await db
@@ -55,7 +57,7 @@ before(async () => {
 
 after(async () => {
   // Las notas se borran en cascada al borrar el usuario
-  await db.delete(usuarios).where(inArray(usuarios.id, [idA, idB]));
+  await db.delete(usuarios).where(inArray(usuarios.id, [idA, idB, ...usuariosAuth]));
   if (huellasUsadas.length > 0) {
     await db.delete(intentosLogin).where(inArray(intentosLogin.huella, huellasUsadas));
   }
@@ -210,6 +212,92 @@ describe("contraseñas", () => {
       assert.equal(await verificarClave("x", malo), false, `valor: ${malo}`);
       assert.equal(necesitaRehash(malo), false, `valor: ${malo}`);
     }
+  });
+});
+
+describe("autenticar (correo + contraseña)", () => {
+  const CLAVE = "clave-correcta-1";
+  const ANTIGUO =
+    "635efdd62929cc28533ece30503681a0:4aaf045d017357d5103ef30dbe8d9fc26b8631aee01898e1fbe646f7a6614d51033f44b4a03c88c40796e7e164eb29577670fdc22c9bfe1f4939bdf6c583b365";
+  let correo = "";
+  let ipSeq = 0;
+  const nuevaIp = () => {
+    const ip = `198.51.100.${(ipSeq = (ipSeq % 250) + 1)}`;
+    return ip;
+  };
+  const marcar = (c: string, ip: string) => huellasUsadas.push(huellaIntento(c, ip));
+
+  before(async () => {
+    correo = `auth-${sufijo}@test.invalid`;
+    const [u] = await db
+      .insert(usuarios)
+      .values({ nombre: "Auth", correo, claveHash: await hashearClave(CLAVE) })
+      .returning({ id: usuarios.id });
+    usuariosAuth.push(u.id);
+  });
+
+  test("clave correcta: devuelve el usuario y nunca el hash", async () => {
+    const ip = nuevaIp();
+    marcar(correo, ip);
+    const r = await autenticar(correo, CLAVE, ip);
+    assert.ok(r.ok);
+    if (r.ok) {
+      assert.deepEqual(Object.keys(r.usuario).sort(), ["correo", "id", "nombre"]);
+      assert.equal(r.usuario.correo, correo);
+    }
+  });
+
+  test("clave incorrecta y correo inexistente dan el mismo resultado", async () => {
+    const ip = nuevaIp();
+    const otro = `no-existe-${sufijo}@test.invalid`;
+    marcar(correo, ip);
+    marcar(otro, ip);
+    assert.deepEqual(await autenticar(correo, "mala", ip), { ok: false, motivo: "credenciales" });
+    assert.deepEqual(await autenticar(otro, "mala", ip), { ok: false, motivo: "credenciales" });
+  });
+
+  test("tras 5 fallos se bloquea, también con la clave correcta y para un correo inexistente", async () => {
+    const ip = nuevaIp();
+    const inexistente = `fantasma-${sufijo}@test.invalid`;
+    marcar(correo, ip);
+    marcar(inexistente, ip);
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await autenticar(correo, "mala", ip)).ok, false);
+      assert.equal((await autenticar(inexistente, "mala", ip)).ok, false);
+    }
+    assert.deepEqual(await autenticar(correo, CLAVE, ip), { ok: false, motivo: "bloqueado" });
+    assert.deepEqual(await autenticar(inexistente, "mala", ip), { ok: false, motivo: "bloqueado" });
+    // Otra IP no está bloqueada
+    assert.ok((await autenticar(correo, CLAVE, nuevaIp())).ok);
+  });
+
+  test("un acierto reinicia el contador", async () => {
+    const ip = nuevaIp();
+    marcar(correo, ip);
+    for (let i = 0; i < 4; i++) await autenticar(correo, "mala", ip);
+    assert.ok((await autenticar(correo, CLAVE, ip)).ok);
+    for (let i = 0; i < 4; i++) {
+      assert.deepEqual(await autenticar(correo, "mala", ip), { ok: false, motivo: "credenciales" });
+    }
+  });
+
+  test("un hash antiguo (sal:hash) se actualiza a v2 tras un acierto, y no tras un fallo", async () => {
+    const viejo = `antiguo-${sufijo}@test.invalid`;
+    const ip = nuevaIp();
+    marcar(viejo, ip);
+    const [u] = await db
+      .insert(usuarios)
+      .values({ nombre: "Antiguo", correo: viejo, claveHash: ANTIGUO })
+      .returning({ id: usuarios.id });
+    usuariosAuth.push(u.id);
+    const leer = async () =>
+      (await db.select({ h: usuarios.claveHash }).from(usuarios).where(eq(usuarios.id, u.id)))[0].h;
+
+    assert.equal((await autenticar(viejo, "clave-equivocada", ip)).ok, false);
+    assert.equal(await leer(), ANTIGUO, "un fallo no debe tocar el hash");
+    assert.ok((await autenticar(viejo, "clave-vieja-123", ip)).ok);
+    assert.match(await leer(), /^v2\$131072\$8\$1\$/);
+    assert.ok((await autenticar(viejo, "clave-vieja-123", ip)).ok, "sigue entrando con el hash nuevo");
   });
 });
 

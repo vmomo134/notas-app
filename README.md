@@ -33,6 +33,7 @@ Proyecto integral de **Tecnologías de Dispositivos Móviles**: app de notas con
 | 10 | Contraseñas con scrypt reforzado, límite de intentos de login, búsqueda sin acentos y pruebas automáticas |
 | 11 | Cuelgue al enviar el formulario de editar sin JavaScript: diagnóstico, arreglo y prueba de regresión |
 | 12a | API REST con Route Handlers (`/api/notas`), ids fuera de rango tratados como «no encontrada» y pruebas automáticas (opcional de la práctica) |
+| 12b | Login con token Bearer (`/api/sesion`) y app móvil nativa con React Native + Expo en `movil/`, probada en un emulador de Android (opcional de la práctica) |
 
 ## Ejecutar en local
 
@@ -145,7 +146,69 @@ Invoke-RestMethod $u -Method Post -WebSession $sesion -ContentType "application/
 - Un método no admitido (por ejemplo `PUT`) responde `405` **sin cuerpo JSON**: lo genera Next.js.
 - `PATCH` lee la nota, aplica los cambios y los guarda en dos pasos (no atómico): dos `PATCH` simultáneos sobre la misma nota pueden pisarse y gana el último.
 - La API no tiene límite de peticiones (el límite de intentos solo protege el inicio de sesión de la web) ni paginación: `GET /api/notas` devuelve todas las notas del usuario.
-- La cookie es cómoda para el navegador pero no para una app nativa; para la versión móvil (etapa 12b) habrá que decidir otra forma de autenticar.
+- La cookie es cómoda para el navegador pero no para una app nativa; por eso la app móvil usa un token Bearer (ver la sección siguiente).
+
+### Sesión con token (`/api/sesion`)
+
+Para clientes que no son un navegador. En vez de una cookie, el cliente recibe un token y lo envía en cada petición como `Authorization: Bearer <token>`; sirve en todos los endpoints de notas.
+
+| Método y ruta | Qué hace | Éxito |
+|---|---|---|
+| `POST /api/sesion` con `{ "correo", "clave" }` | Inicia sesión | `200` `{ token, tipo: "Bearer", expiraEn, usuario }` |
+| `GET /api/sesion` | Comprueba la sesión (con token o cookie) | `200` `{ usuario }` |
+| `DELETE /api/sesion` (con Bearer) | Cierra esa sesión: el token deja de servir | `204` |
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"correo":"ana@example.com","clave":"ana12345"}' http://localhost:3000/api/sesion
+curl -s -H "Authorization: Bearer TOKEN" http://localhost:3000/api/notas
+curl -s -X DELETE -H "Authorization: Bearer TOKEN" http://localhost:3000/api/sesion
+```
+
+Errores nuevos: `401 credenciales_invalidas` (misma respuesta para clave incorrecta y para un correo que no existe) y `429 demasiados_intentos` con `Retry-After: 900`, que usa el mismo límite de intentos que el login de la web (5 fallos por correo + IP en 15 minutos).
+
+**Qué cambia en seguridad respecto a la cookie:**
+
+- El token es el mismo token de sesión de la web: 32 bytes aleatorios, en la base solo se guarda su SHA-256 y caduca a los 7 días. No es OAuth ni tiene refresco.
+- Se pierden `httpOnly` y `SameSite`: ya no hay un navegador que proteja la credencial. Quien obtenga el token (una copia de seguridad sin cifrar, un registro) tiene la sesión completa hasta que caduque o se cierre.
+- Se gana inmunidad a CSRF por ese camino: el token no se adjunta solo a las peticiones.
+- Si la petición trae la cabecera `Authorization`, se usa solo esa: un token inválido da `401` y **no** se recurre a la cookie, aunque la cookie sea válida.
+- El token viaja en una cabecera: con HTTP simple en una red compartida podría verse. Para algo más que una demostración local hace falta HTTPS.
+- La API no permite registrarse; las cuentas se crean en la web.
+
+## App móvil (etapa 12b)
+
+Carpeta `movil/`: Expo SDK 58, React Native y TypeScript. Pantallas: inicio de sesión, lista con búsqueda (sin acentos) y arrastrar para actualizar, crear y editar con **ubicación** (`expo-location`), borrar con confirmación y cerrar sesión. No tiene base de datos propia: usa la API de este proyecto.
+
+- El token se guarda con `expo-secure-store` (Keystore en Android, Keychain en iOS), nunca en un archivo normal, y no se escribe en los registros. Si el servidor responde `401`, la app lo descarta y vuelve al login. Al cerrar sesión se invalida también en el servidor.
+- La ubicación usa alta precisión y un tiempo límite de 12 s (igual que la versión web); sin él, el botón se quedaba esperando para siempre cuando el sistema no daba posición.
+- Dependencias propias (en `movil/package.json`): `expo`, `react-native`, `expo-secure-store`, `expo-location`. No se usa librería de navegación: con tres pantallas basta un estado simple.
+- La API se busca en `http://10.0.2.2:3000` en Android (así ve el emulador al PC) y en `http://localhost:3000` en otros sistemas; se cambia con `EXPO_PUBLIC_API_URL`.
+
+Ejecutar en un emulador de Android (con el SDK, `ANDROID_HOME` y un dispositivo virtual `notas` ya creados):
+
+```powershell
+# Terminal 1: el servidor
+npm run build
+npm start
+
+# Terminal 2: el emulador y la app (Expo Go se instala solo la primera vez)
+emulator -avd notas
+cd movil
+npx expo start --android
+```
+
+Cosas útiles: `adb emu geo fix -99.1332 19.4326` simula una posición GPS (longitud y latitud); `EXPO_NO_TELEMETRY=1` desactiva la telemetría de Expo; **no** arrancar Metro con `CI=1`, porque en ese modo no vigila los archivos y la app sigue ejecutando el código viejo.
+
+Instalación del SDK usada (todo en `%LOCALAPPDATA%\Android`, sin administrador): JDK 17, `cmdline-tools`, `platform-tools`, `emulator`, `platforms;android-35` y la imagen `system-images;android-35;google_apis;x86_64`, con un dispositivo Pixel 7 de 2 GB de RAM.
+
+**Límites de lo que se verificó:**
+
+- Probado a mano en un emulador (Android 15, API 35) con Expo Go: login, token que persiste al reiniciar la app, lista, búsqueda sin acentos, crear con ubicación (GPS simulado), editar, borrar con confirmación, error de validación del servidor, permiso de ubicación denegado y concedido, y cerrar sesión. Los efectos se comprobaron en PostgreSQL (la nota con sus coordenadas, el borrado y la sesión eliminada).
+- **No se probó** en un celular físico, en iOS ni en una compilación independiente (no Expo Go). Una compilación de producción que use HTTP en vez de HTTPS necesita configuración adicional de Android.
+- La expiración del token (`401` → volver al login) está cubierta por las pruebas de la API, pero no se provocó en el emulador. La app móvil no tiene pruebas automáticas de interfaz.
+- En desarrollo, Expo Go dibuja un botón flotante «Tools» que tapa parte del enlace «Cerrar sesión»; no existe en una compilación propia.
+- `npm audit` avisa de 3 vulnerabilidades moderadas en `movil/`: `minimatch` (denegación de servicio con patrones glob manipulados) a través de `@expo/fingerprint`, una herramienta de compilación que corre en el PC, no en la app. El arreglo automático (`--force`) **bajaría `expo` a la versión 52**, así que no se aplicó.
 
 ## Probar la PWA en el celular
 
@@ -184,7 +247,7 @@ No se probó en un celular físico, ni desde el cliente A de la red de máquinas
 
 Corrección de esta etapa: `obtenerUsuarioActual` usaba `new Date()` después de leer la cookie y Next.js 16 lo reportaba en producción; ahora la expiración se compara con `now()` de SQL.
 
-## Verificación realizada (etapas 8 a 12a)
+## Verificación realizada (etapas 8 a 12b)
 
 En un PC con Windows, PostgreSQL 17 en Docker y el servidor de desarrollo:
 
@@ -198,7 +261,9 @@ Qué cubren las pruebas automáticas (`scripts/pruebas.test.ts`): aislamiento en
 
 - **Etapa 12a:** `npm run test:api` (57 pruebas por HTTP contra `next start`): autenticación (sin cookie, cookie inventada y sesión vencida), crear, validar, listar y buscar, ver, modificar y borrar, aislamiento entre usuarios, ids extremos y métodos no admitidos. Se rompió el código a propósito (sin filtro por usuario; `leerId` sin límites) y las pruebas lo detectaron. Todos los ejemplos de `curl` y de PowerShell de este README se ejecutaron tal cual contra el servidor. Efecto colateral: al probar ids extremos se vio que `/notas/99999999999` provocaba un error de base de datos (`out of range for type integer`) en vez de «Nota no encontrada»; `obtenerNota` y las acciones ahora comparten una sola definición de id válido (`esIdValido`) y hay una prueba en `npm test`.
 
-No se pudo comprobar en el navegador integrado el guardado de la ubicación (el permiso se deniega solo).
+- **Etapa 12b:** `npm test` (27 pruebas, con las nuevas de `autenticar`) y `npm run test:api` (86 pruebas, con las de `/api/sesion`). Se rompió el código a propósito (token guardado en claro, sin límite de intentos y una cabecera `Authorization` inválida que cae a la cookie) y las pruebas lo detectaron; la tercera mutación **no** se detectaba al principio y se reforzó la prueba. Además, la app móvil se probó a mano en un emulador (ver la sección anterior). Al probar el GPS apareció un defecto real de la app (sin tiempo límite) que se corrigió.
+
+No se pudo comprobar en el navegador integrado el guardado de la ubicación de la versión web (el permiso se deniega solo).
 
 ## Cuelgue al editar sin JavaScript (etapa 11)
 

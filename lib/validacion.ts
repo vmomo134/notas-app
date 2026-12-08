@@ -4,6 +4,21 @@ import { z } from "zod";
 // Actions) y la API (Route Handlers). Lo único que cambia es cómo llegan las
 // coordenadas: como texto desde un formulario, o como número (o null) en JSON.
 
+// Correo: se recorta, se pasa a minúsculas y se valida el formato.
+export const correo = z
+  .string("El correo debe ser un texto")
+  .trim()
+  .toLowerCase()
+  .max(255, "El correo es demasiado largo")
+  .pipe(z.email("El correo no es válido"));
+
+export const esquemaLogin = z.object({
+  correo,
+  clave: z
+    .string("La contraseña debe ser un texto")
+    .min(1, "La contraseña es obligatoria"),
+});
+
 const titulo = z
   .string("El título debe ser un texto")
   .trim()

@@ -9,9 +9,11 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { sesiones, usuarios } from "@/db/schema";
+import { intentosLogin, sesiones, usuarios } from "@/db/schema";
+import { hashearClave } from "@/lib/clave";
+import { huellaIntento } from "@/lib/intentos";
 
 const BASE = process.env.API_URL ?? "http://localhost:3000";
 const sufijo = randomBytes(4).toString("hex");
@@ -53,6 +55,8 @@ type Cuerpo = {
   nota: NotaJson;
   notas: NotaJson[];
   total: number;
+  token: string;
+  usuario: { id: number; nombre: string; correo: string };
   error: { codigo: string; mensaje: string; campos: Record<string, string[]> };
 };
 
@@ -62,10 +66,11 @@ type Opciones = {
   json?: unknown;
   cuerpo?: string;
   tipo?: string | null; // null = sin Content-Type
+  cabeceras?: Record<string, string>; // por ejemplo Authorization o X-Forwarded-For
 };
 
 async function api(ruta: string, o: Opciones = {}) {
-  const cabeceras: Record<string, string> = {};
+  const cabeceras: Record<string, string> = { ...o.cabeceras };
   if (o.sesion) {
     cabeceras.cookie = typeof o.sesion === "string" ? o.sesion : o.sesion.cookie;
   }
@@ -112,9 +117,18 @@ before(async () => {
   luis = await crearUsuarioConSesion("luis");
 });
 
+// Usuarios y huellas de intentos que crean las pruebas de sesión con token
+const usuariosExtra: number[] = [];
+const huellasUsadas: string[] = [];
+
 after(async () => {
   // Sesiones y notas se borran en cascada con el usuario
-  await db.delete(usuarios).where(inArray(usuarios.id, [ana.id, luis.id]));
+  await db
+    .delete(usuarios)
+    .where(inArray(usuarios.id, [ana.id, luis.id, ...usuariosExtra]));
+  if (huellasUsadas.length > 0) {
+    await db.delete(intentosLogin).where(inArray(intentosLogin.huella, huellasUsadas));
+  }
   await db.$client.end();
 });
 
@@ -410,6 +424,264 @@ describe("una nota (GET/PATCH/DELETE /api/notas/:id)", () => {
     assert.equal(r.texto, "");
     assert.equal((await api(ruta, { sesion: ana })).estado, 404);
     assert.equal((await api(ruta, { metodo: "DELETE", sesion: ana })).estado, 404);
+  });
+});
+
+describe("sesión con token (app móvil): /api/sesion", () => {
+  const CLAVE = "clave-movil-123";
+  // Hash producido por la implementación anterior (formato "sal:hash") para "clave-vieja-123"
+  const HASH_ANTIGUO =
+    "635efdd62929cc28533ece30503681a0:4aaf045d017357d5103ef30dbe8d9fc26b8631aee01898e1fbe646f7a6614d51033f44b4a03c88c40796e7e164eb29577670fdc22c9bfe1f4939bdf6c583b365";
+  let correo = "";
+  let idUsuario = 0;
+  let ipSeq = 0;
+
+  // IP de prueba distinta en cada llamada: el límite de intentos es por correo + IP
+  const nuevaIp = () => `203.0.113.${(ipSeq = (ipSeq % 250) + 1)}`;
+
+  async function iniciarSesion(c: string, clave: string, ip = nuevaIp()) {
+    huellasUsadas.push(huellaIntento(c, ip));
+    return api("/api/sesion", {
+      metodo: "POST",
+      json: { correo: c, clave },
+      cabeceras: { "x-forwarded-for": ip },
+    });
+  }
+
+  const conToken = (token: string) => ({ authorization: `Bearer ${token}` });
+  const sha256 = (t: string) => createHash("sha256").update(t).digest("hex");
+
+  type Inicio = {
+    token: string;
+    tipo: string;
+    expiraEn: string;
+    usuario: { id: number; nombre: string; correo: string };
+  };
+  async function obtenerToken(): Promise<string> {
+    const r = await iniciarSesion(correo, CLAVE);
+    assert.equal(r.estado, 200, r.texto);
+    return (r.json as unknown as Inicio).token;
+  }
+
+  before(async () => {
+    correo = `movil-${sufijo}@test.invalid`;
+    const [u] = await db
+      .insert(usuarios)
+      .values({ nombre: "Movil", correo, claveHash: await hashearClave(CLAVE) })
+      .returning({ id: usuarios.id });
+    idUsuario = u.id;
+    usuariosExtra.push(u.id);
+  });
+
+  test("el login devuelve un token, la caducidad y el usuario, y no pone cookie", async () => {
+    const r = await iniciarSesion(correo, CLAVE);
+    assert.equal(r.estado, 200);
+    const cuerpo = r.json as unknown as Inicio;
+    assert.match(cuerpo.token, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(cuerpo.tipo, "Bearer");
+    assert.deepEqual(cuerpo.usuario, { id: idUsuario, nombre: "Movil", correo });
+    const dias = (Date.parse(cuerpo.expiraEn) - Date.now()) / 86_400_000;
+    assert.ok(dias > 6.9 && dias < 7.1, `caduca en ${dias} días`);
+    assert.equal(r.cabeceras.get("set-cookie"), null, "no debe crear cookie");
+    assert.match(r.cabeceras.get("cache-control") ?? "", /no-store/);
+    assert.ok(!r.texto.includes(CLAVE) && !/hash/i.test(r.texto), "no devuelve la clave ni su hash");
+  });
+
+  test("en la base solo se guarda el hash SHA-256 del token, nunca el token", async () => {
+    const token = await obtenerToken();
+    const [guardada] = await db.select().from(sesiones).where(eq(sesiones.id, sha256(token)));
+    assert.ok(guardada, "debe existir la fila con el hash del token");
+    assert.equal(guardada.usuarioId, idUsuario);
+    const [enClaro] = await db.select().from(sesiones).where(eq(sesiones.id, token));
+    assert.equal(enClaro, undefined, "el token en claro no debe estar en la base");
+  });
+
+  test("el token sirve en todos los endpoints de notas (crear, listar, ver, cambiar, borrar)", async () => {
+    const token = await obtenerToken();
+    const h = conToken(token);
+    const creada = await api("/api/notas", {
+      metodo: "POST", cabeceras: h, json: { titulo: "Desde el móvil", contenido: "token" },
+    });
+    assert.equal(creada.estado, 201, creada.texto);
+    const id = creada.json.nota.id;
+    assert.equal((await api("/api/notas", { cabeceras: h })).json.total >= 1, true);
+    assert.equal((await api(`/api/notas/${id}`, { cabeceras: h })).estado, 200);
+    const cambiada = await api(`/api/notas/${id}`, {
+      metodo: "PATCH", cabeceras: h, json: { titulo: "Cambiada" },
+    });
+    assert.equal(cambiada.json.nota.titulo, "Cambiada");
+    assert.equal((await api(`/api/notas/${id}`, { metodo: "DELETE", cabeceras: h })).estado, 204);
+    assert.equal((await api(`/api/notas/${id}`, { cabeceras: h })).estado, 404);
+  });
+
+  test("con token cada usuario ve solo sus notas (no las de Ana)", async () => {
+    const deAna = await crear(ana, { titulo: "Solo de Ana (token)", contenido: "privada" });
+    const h = conToken(await obtenerToken());
+    assert.equal((await api(`/api/notas/${deAna.id}`, { cabeceras: h })).estado, 404);
+    const lista = await api("/api/notas?q=Solo%20de%20Ana", { cabeceras: h });
+    assert.equal(lista.json.total, 0);
+  });
+
+  test("el esquema Bearer no distingue mayúsculas", async () => {
+    const token = await obtenerToken();
+    const r = await api("/api/notas", { cabeceras: { authorization: `bearer ${token}` } });
+    assert.equal(r.estado, 200);
+  });
+
+  test("credenciales incorrectas y correo inexistente dan exactamente la misma respuesta (401)", async () => {
+    const mala = await iniciarSesion(correo, "clave-equivocada");
+    const inexistente = await iniciarSesion(`nadie-${sufijo}@test.invalid`, "clave-equivocada");
+    assert.equal(mala.estado, 401);
+    assert.equal(inexistente.estado, 401);
+    assert.equal(mala.json.error.codigo, "credenciales_invalidas");
+    assert.deepEqual(mala.json, inexistente.json, "no debe revelar si el correo existe");
+    assert.ok(!("token" in mala.json));
+  });
+
+  const loginsInvalidos: [string, unknown][] = [
+    ["sin correo", { clave: "x" }],
+    ["sin clave", { correo: "a@b.co" }],
+    ["correo mal formado", { correo: "no-es-correo", clave: "x" }],
+    ["clave que no es texto", { correo: "a@b.co", clave: 123 }],
+    ["clave vacía", { correo: "a@b.co", clave: "" }],
+  ];
+  for (const [nombre, json] of loginsInvalidos) {
+    test(`login rechaza con 422: ${nombre}`, async () => {
+      const r = await api("/api/sesion", { metodo: "POST", json });
+      assert.equal(r.estado, 422);
+      assert.equal(r.json.error.codigo, "validacion");
+    });
+  }
+
+  test("login con cuerpo que no es objeto (422) o sin Content-Type JSON (415)", async () => {
+    assert.equal((await api("/api/sesion", { metodo: "POST", json: [] })).estado, 422);
+    const r = await api("/api/sesion", {
+      metodo: "POST", cuerpo: `{"correo":"${correo}","clave":"${CLAVE}"}`, tipo: "text/plain",
+    });
+    assert.equal(r.estado, 415);
+  });
+
+  test("tras 5 intentos fallidos el login se bloquea con 429 y Retry-After, incluso con la clave correcta", async () => {
+    const ip = nuevaIp();
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await iniciarSesion(correo, "mala", ip)).estado, 401, `intento ${i + 1}`);
+    }
+    const bloqueado = await iniciarSesion(correo, CLAVE, ip);
+    assert.equal(bloqueado.estado, 429);
+    assert.equal(bloqueado.json.error.codigo, "demasiados_intentos");
+    assert.equal(bloqueado.cabeceras.get("retry-after"), "900");
+    assert.ok(!("token" in bloqueado.json));
+    // El límite es por correo + IP: otra IP no está bloqueada
+    assert.equal((await iniciarSesion(correo, CLAVE, nuevaIp())).estado, 200);
+  });
+
+  test("un login correcto reinicia el contador de fallos", async () => {
+    const ip = nuevaIp();
+    for (let i = 0; i < 4; i++) await iniciarSesion(correo, "mala", ip);
+    assert.equal((await iniciarSesion(correo, CLAVE, ip)).estado, 200);
+    for (let i = 0; i < 4; i++) {
+      assert.equal((await iniciarSesion(correo, "mala", ip)).estado, 401);
+    }
+  });
+
+  test("un login correcto con hash antiguo (sal:hash) lo actualiza al formato v2", async () => {
+    const correoViejo = `viejo-${sufijo}@test.invalid`;
+    const [u] = await db
+      .insert(usuarios)
+      .values({ nombre: "Viejo", correo: correoViejo, claveHash: HASH_ANTIGUO })
+      .returning({ id: usuarios.id });
+    usuariosExtra.push(u.id);
+    const r = await iniciarSesion(correoViejo, "clave-vieja-123");
+    assert.equal(r.estado, 200, r.texto);
+    const [fila] = await db.select({ h: usuarios.claveHash }).from(usuarios).where(eq(usuarios.id, u.id));
+    assert.match(fila.h, /^v2\$131072\$8\$1\$/);
+  });
+
+  const cabecerasInvalidas: [string, string][] = [
+    ["token inventado", `Bearer ${"a".repeat(43)}`],
+    ["token demasiado corto", "Bearer abc"],
+    ["sin token", "Bearer"],
+    ["esquema Basic", `Basic ${"a".repeat(43)}`],
+    ["token con caracteres no permitidos", `Bearer ${"a".repeat(42)}!`],
+    ["token seguido de texto", `Bearer ${"a".repeat(43)} extra`],
+    ["vacía", ""],
+  ];
+  for (const [nombre, valor] of cabecerasInvalidas) {
+    test(`Authorization inválida responde 401: ${nombre}`, async () => {
+      const r = await api("/api/notas", { cabeceras: { authorization: valor } });
+      assert.equal(r.estado, 401);
+      assert.equal(r.json.error.codigo, "no_autenticado");
+    });
+  }
+
+  test("una cabecera Authorization inválida NO cae a la cookie, aunque la cookie sea válida", async () => {
+    const invalidas: [string, string][] = [
+      ["bien formada pero desconocida", `Bearer ${"a".repeat(43)}`],
+      ["token demasiado corto (mal formada)", "Bearer abc"],
+      ["esquema distinto", `Basic ${"a".repeat(43)}`],
+      ["sin token", "Bearer"],
+      ["vacía", ""],
+    ];
+    for (const [nombre, valor] of invalidas) {
+      const r = await api("/api/notas", { sesion: ana, cabeceras: { authorization: valor } });
+      assert.equal(r.estado, 401, `Authorization ${nombre}: "${valor}"`);
+    }
+    // Sin cabecera, la misma cookie sí funciona
+    assert.equal((await api("/api/notas", { sesion: ana })).estado, 200);
+  });
+
+  test("con cabecera Bearer válida se usa ese usuario, no el de la cookie", async () => {
+    const h = conToken(await obtenerToken());
+    const creada = await api("/api/notas", {
+      metodo: "POST", sesion: ana, cabeceras: h, json: { titulo: "Quién soy", contenido: "x" },
+    });
+    assert.equal(creada.estado, 201);
+    const deAna = await api("/api/notas?q=Qui%C3%A9n%20soy", { sesion: ana });
+    assert.equal(deAna.json.total, 0, "la nota no debe ser de Ana");
+    const delToken = await api("/api/notas?q=Qui%C3%A9n%20soy", { cabeceras: h });
+    assert.equal(delToken.json.total, 1);
+  });
+
+  test("un token vencido responde 401", async () => {
+    const token = randomBytes(32).toString("base64url");
+    await db.insert(sesiones).values({
+      id: sha256(token),
+      usuarioId: idUsuario,
+      expiraEn: sql`now() - interval '1 minute'`,
+    });
+    const r = await api("/api/notas", { cabeceras: conToken(token) });
+    assert.equal(r.estado, 401);
+  });
+
+  test("GET /api/sesion devuelve el usuario con token o cookie, y 401 sin sesión", async () => {
+    const token = await obtenerToken();
+    const conTokenR = await api("/api/sesion", { cabeceras: conToken(token) });
+    assert.equal(conTokenR.estado, 200);
+    assert.equal(conTokenR.json.usuario.correo, correo);
+    const conCookie = await api("/api/sesion", { sesion: ana });
+    assert.equal(conCookie.estado, 200);
+    assert.equal((await api("/api/sesion")).estado, 401);
+  });
+
+  test("DELETE /api/sesion cierra solo ese token: después deja de servir y no afecta a otro", async () => {
+    const t1 = await obtenerToken();
+    const t2 = await obtenerToken();
+    assert.notEqual(t1, t2);
+    assert.equal((await api("/api/sesion", { metodo: "DELETE", cabeceras: conToken(t1) })).estado, 204);
+    assert.equal((await api("/api/notas", { cabeceras: conToken(t1) })).estado, 401, "t1 ya no sirve");
+    assert.equal((await api("/api/sesion", { metodo: "DELETE", cabeceras: conToken(t1) })).estado, 401, "segundo cierre");
+    assert.equal((await api("/api/notas", { cabeceras: conToken(t2) })).estado, 200, "t2 sigue sirviendo");
+  });
+
+  test("DELETE /api/sesion exige el token Bearer: la cookie sola no cierra nada", async () => {
+    const r = await api("/api/sesion", { metodo: "DELETE", sesion: ana });
+    assert.equal(r.estado, 401);
+    assert.equal((await api("/api/notas", { sesion: ana })).estado, 200, "la cookie de Ana sigue válida");
+  });
+
+  test("métodos no admitidos en /api/sesion responden 405", async () => {
+    assert.equal((await api("/api/sesion", { metodo: "PUT", json: {} })).estado, 405);
+    assert.equal((await api("/api/sesion", { metodo: "PATCH", json: {} })).estado, 405);
   });
 });
 

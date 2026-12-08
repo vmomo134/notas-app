@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // App móvil (Expo): tiene su propio proyecto, dependencias y comprobaciones
+    "movil/**",
   ]),
 ]);
 
