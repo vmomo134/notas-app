@@ -21,13 +21,16 @@ export function FormularioEditarNota({
     longitud: number | null;
   };
 }) {
+  // Sin .bind(null, nota.id): enlazar aquí hace que el servidor se quede en un
+  // bucle al responder a un envío sin JavaScript con error (ver actions.ts).
   const [estado, accion, pendiente] = useActionState(
-    editarNotaAction.bind(null, nota.id),
+    editarNotaAction,
     estadoInicial,
   );
 
   return (
     <form action={accion} className="mt-4 flex max-w-xl flex-col gap-4">
+      <input type="hidden" name="id" value={nota.id} />
       {estado.error && (
         <p
           role="alert"

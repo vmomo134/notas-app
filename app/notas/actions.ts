@@ -76,13 +76,17 @@ export async function crearNotaAction(
   redirect("/notas");
 }
 
-// Se usa con .bind(null, nota.id): la acción recibe el id, luego el estado y el FormData.
+// El id llega en un campo oculto del formulario y NO con .bind(null, id) en el
+// componente cliente. Con useActionState, una acción enlazada dentro del
+// componente hace que React (Fizz) entre en un bucle infinito al renderizar en
+// el servidor la respuesta de un envío sin JavaScript con error de validación:
+// ver "Limitaciones conocidas" en el README.
 export async function editarNotaAction(
-  id: number,
   _estado: EstadoFormulario,
   formData: FormData,
 ): Promise<EstadoFormulario> {
   const usuario = await requerirUsuario();
+  const id = Number(formData.get("id"));
   validarId(id);
 
   const valores = leerValores(formData);

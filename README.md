@@ -31,6 +31,7 @@ Proyecto integral de **Tecnologías de Dispositivos Móviles**: app de notas con
 | 7 | Verificación de extremo a extremo y corrección de la sesión |
 | 8–9 | ESLint sin errores y prueba manual con PostgreSQL real en Docker (sin cambios de código, por eso sin commit propio) |
 | 10 | Contraseñas con scrypt reforzado, límite de intentos de login, búsqueda sin acentos y pruebas automáticas |
+| 11 | Cuelgue al enviar el formulario de editar sin JavaScript: diagnóstico, arreglo y prueba de regresión |
 
 ## Ejecutar en local
 
@@ -54,6 +55,9 @@ npm run dev             # http://localhost:3000
 
 # 5. Pruebas automáticas (usan la base de .env y crean usuarios temporales que borran al terminar)
 npm test
+
+# 6. Envío de formularios sin JavaScript (necesita un servidor corriendo: npm run build && npm start)
+npm run test:sin-js
 ```
 
 La extensión `unaccent` (incluida en la imagen `postgres:17`) hace falta para la búsqueda sin acentos; `drizzle-kit push` no la crea, por eso va aparte. Sin ella, buscar devuelve un error de base de datos.
@@ -103,7 +107,7 @@ No se probó en un celular físico, ni desde el cliente A de la red de máquinas
 
 Corrección de esta etapa: `obtenerUsuarioActual` usaba `new Date()` después de leer la cookie y Next.js 16 lo reportaba en producción; ahora la expiración se compara con `now()` de SQL.
 
-## Verificación realizada (etapas 8 a 10)
+## Verificación realizada (etapas 8 a 11)
 
 En un PC con Windows, PostgreSQL 17 en Docker y el servidor de desarrollo:
 
@@ -113,7 +117,26 @@ En un PC con Windows, PostgreSQL 17 en Docker y el servidor de desarrollo:
 
 Qué cubren las pruebas automáticas (`scripts/pruebas.test.ts`): aislamiento entre usuarios (leer, editar y borrar), búsqueda con `%`, `_`, `\`, mayúsculas y acentos, hashes nuevos y antiguos (incluido uno generado por la versión anterior), valores guardados mal formados y el límite de intentos (umbral, ventana de 15 minutos, reinicio y separación por correo e IP).
 
+- **Etapa 11:** el cuelgue se reprodujo en producción y en desarrollo, se aisló la causa con el perfilador de V8 y con un experimento que la confirma, y se comprobó el arreglo con `npm run test:sin-js` (falla con el código anterior y pasa con el nuevo), con la CPU del servidor y con el flujo normal con JavaScript en el navegador. Detalles en la sección siguiente.
+
 No se pudo comprobar en el navegador integrado el guardado de la ubicación (el permiso se deniega solo).
+
+## Cuelgue al editar sin JavaScript (etapa 11)
+
+**Síntoma.** Con JavaScript desactivado (o con `curl`), enviar el formulario de `/notas/[id]/editar` con el título en blanco respondía HTTP 200 con el error, pero la respuesta no terminaba nunca. Con JavaScript funcionaba bien. Crear una nota con el título en blanco no tenía el problema.
+
+**Causa.** No era un fallo de la lógica de la app ni una espera: era un **bucle infinito en el renderizado del servidor**. El servidor consumía alrededor de 1,3 núcleos de CPU mientras la conexión seguía abierta (unos 14 s de CPU en 10 s de reloj, frente a unos 2 s de una petición normal) y en una prueba en desarrollo el proceso llegó a ocupar 3 GB de memoria (no se aisló si fue solo por este bucle). Al responder a un envío sin JavaScript, React comprueba si el estado devuelto por la acción corresponde a la acción del formulario (`$$IS_SIGNATURE_EQUAL`). Si la acción está enlazada con `.bind(null, id)`, esa comprobación suspende el renderizado hasta que se resuelva la promesa de los argumentos enlazados. `FormularioEditarNota` hacía el `.bind` **dentro del cuerpo del componente**, así que cada reintento creaba una función y una promesa nuevas, la comprobación volvía a suspender, y así sin fin. Crear no se cuelga porque su acción no está enlazada; el envío válido y la carga normal de la página no traen estado previo, así que no pasan por esa comprobación.
+
+**Arreglo.** `editarNotaAction` ya no se enlaza: recibe el `id` en un campo oculto del formulario, igual que las coordenadas. No cambia la seguridad: el id enlazado también venía del navegador, y el servidor lo valida y filtra por `usuario_id` como antes (se comprobó que enviar el formulario de la nota propia con el id de una nota de otro usuario no la modifica y responde 500, como cualquier petición manipulada).
+
+**Cómo se confirmó la causa.** Con el perfilador de V8 casi todo el tiempo está en `useActionState` del servidor y en `$$IS_SIGNATURE_EQUAL`. Un experimento que mantenía el `.bind` pero lo creaba una sola vez por id (fuera del render) hizo que la respuesta terminara en unos 160 ms: lo único que cambiaba era la estabilidad de la función enlazada.
+
+**Regla para el futuro.** No usar `.bind(null, ...)` dentro de un componente cliente que pase la acción a `useActionState`. Si hace falta enlazar, hacerlo en un Server Component y pasar la acción como prop, o enviar el dato en un campo oculto. `npm run test:sin-js` avisa si el problema reaparece.
+
+**Alcance y límites de esta conclusión.**
+- Es un comportamiento de React tal como lo incluye Next.js 16.5.0 (con Cache Components); aquí se esquiva en el código de la aplicación. No se ha comprobado en otras versiones ni se ha reportado a Next.js o React.
+- Para provocar el bucle hace falta una sesión iniciada (sin cookie de sesión, `proxy.ts` redirige a `/login`), pero con una sesión cualquiera, incluso con `curl`, se podía mantener ocupado un núcleo mientras la conexión siguiera abierta. No se probó con una cookie inválida.
+- Se comprobó que la respuesta se corta cuando el cliente cierra la conexión; no se midió qué pasa si un cliente la deja abierta muchos minutos con el código anterior.
 
 ## Seguridad y límites conocidos
 
