@@ -42,11 +42,19 @@ export async function obtenerNotas(
     .orderBy(notas.id);
 }
 
+// Máximo del tipo integer de PostgreSQL. Un id mayor no puede existir y
+// consultarlo provoca un error de base de datos en lugar de "no encontrada".
+export const ID_MAXIMO = 2_147_483_647;
+
+export function esIdValido(id: number): boolean {
+  return Number.isInteger(id) && id >= 1 && id <= ID_MAXIMO;
+}
+
 export async function obtenerNota(
   usuarioId: number,
   id: number,
 ): Promise<Nota | undefined> {
-  if (!Number.isInteger(id)) return undefined;
+  if (!esIdValido(id)) return undefined;
   const [nota] = await db
     .select()
     .from(notas)
@@ -61,14 +69,21 @@ export type DatosNota = {
   longitud?: number | null;
 };
 
-export async function crearNota(usuarioId: number, datos: DatosNota) {
-  await db.insert(notas).values({
-    usuarioId,
-    titulo: datos.titulo,
-    contenido: datos.contenido,
-    latitud: datos.latitud ?? null,
-    longitud: datos.longitud ?? null,
-  });
+export async function crearNota(
+  usuarioId: number,
+  datos: DatosNota,
+): Promise<Nota> {
+  const [nota] = await db
+    .insert(notas)
+    .values({
+      usuarioId,
+      titulo: datos.titulo,
+      contenido: datos.contenido,
+      latitud: datos.latitud ?? null,
+      longitud: datos.longitud ?? null,
+    })
+    .returning();
+  return nota;
 }
 
 export async function actualizarNota(

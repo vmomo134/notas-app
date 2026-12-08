@@ -1,41 +1,16 @@
 "use server";
 
-import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { actualizarNota, borrarNota, crearNota } from "@/lib/notas";
+import { actualizarNota, borrarNota, crearNota, esIdValido } from "@/lib/notas";
 import { requerirUsuario } from "@/lib/sesion";
+import { esquemaNota } from "@/lib/validacion";
 import type { EstadoFormulario } from "@/lib/formularios";
-
-// Las coordenadas llegan como texto en campos ocultos; vacío = sin ubicación.
-const coordenada = (min: number, max: number) =>
-  z.preprocess(
-    (valor) =>
-      typeof valor === "string" && valor.trim() !== ""
-        ? Number(valor)
-        : undefined,
-    z
-      .number("La ubicación no es válida")
-      .min(min, "La ubicación no es válida")
-      .max(max, "La ubicación no es válida")
-      .optional(),
-  );
-
-const esquemaNota = z
-  .object({
-    titulo: z.string().trim().min(1, "El título es obligatorio").max(255),
-    contenido: z.string().trim().min(1, "El contenido es obligatorio"),
-    latitud: coordenada(-90, 90),
-    longitud: coordenada(-180, 180),
-  })
-  .refine((d) => (d.latitud === undefined) === (d.longitud === undefined), {
-    message: "La ubicación está incompleta",
-  });
 
 // El id llega desde el navegador: se puede manipular, así que se valida siempre.
 // Un id inválido es una petición manipulada: se lanza (no se muestra en el formulario).
 function validarId(id: number) {
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!esIdValido(id)) {
     throw new Error("Id de nota inválido");
   }
 }

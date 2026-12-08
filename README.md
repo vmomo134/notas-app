@@ -32,6 +32,7 @@ Proyecto integral de **Tecnologías de Dispositivos Móviles**: app de notas con
 | 8–9 | ESLint sin errores y prueba manual con PostgreSQL real en Docker (sin cambios de código, por eso sin commit propio) |
 | 10 | Contraseñas con scrypt reforzado, límite de intentos de login, búsqueda sin acentos y pruebas automáticas |
 | 11 | Cuelgue al enviar el formulario de editar sin JavaScript: diagnóstico, arreglo y prueba de regresión |
+| 12a | API REST con Route Handlers (`/api/notas`), ids fuera de rango tratados como «no encontrada» y pruebas automáticas (opcional de la práctica) |
 
 ## Ejecutar en local
 
@@ -56,8 +57,9 @@ npm run dev             # http://localhost:3000
 # 5. Pruebas automáticas (usan la base de .env y crean usuarios temporales que borran al terminar)
 npm test
 
-# 6. Envío de formularios sin JavaScript (necesita un servidor corriendo: npm run build && npm start)
-npm run test:sin-js
+# 6. Pruebas que necesitan un servidor corriendo (npm run build && npm start, en otra terminal)
+npm run test:sin-js     # envío de formularios sin JavaScript
+npm run test:api        # API /api/notas por HTTP (otra URL: API_URL=http://...)
 ```
 
 La extensión `unaccent` (incluida en la imagen `postgres:17`) hace falta para la búsqueda sin acentos; `drizzle-kit push` no la crea, por eso va aparte. Sin ella, buscar devuelve un error de base de datos.
@@ -69,6 +71,81 @@ Usuarios de demostración (solo desarrollo): `ana@example.com` / `ana12345` y `l
 ```powershell
 docker exec -it notas-db psql -U postgres -d notas -c "TRUNCATE notas RESTART IDENTITY;"
 ```
+
+## API (etapa 12a)
+
+Route Handlers en `app/api/notas/route.ts` y `app/api/notas/[id]/route.ts`. Reutilizan `lib/notas.ts` (todas las consultas filtran por el usuario de la sesión) y las mismas reglas de validación que los formularios (`lib/validacion.ts`). Se ejecutan en cada petición (en `next build` aparecen como `ƒ Dynamic`).
+
+**Autenticación:** la misma cookie de sesión `sesion` que usa la web. Sin cookie válida (o con una vencida) responde `401` en JSON; no redirige a `/login`. Para probar con `curl`, inicia sesión en el navegador y copia el valor de la cookie `sesion` (Herramientas de desarrollo → Application → Cookies → `http://localhost:3000`). La API no tiene endpoint de login propio.
+
+| Método y ruta | Qué hace | Éxito |
+|---|---|---|
+| `GET /api/notas` | Lista tus notas. `?q=texto` filtra por título y contenido (sin distinguir mayúsculas ni acentos) | `200` `{ "notas": [...], "total": n }` |
+| `POST /api/notas` | Crea una nota: `titulo`, `contenido`, y opcionalmente `latitud` y `longitud` (las dos o ninguna) | `201` `{ "nota": {...} }` y cabecera `Location` |
+| `GET /api/notas/:id` | Una nota | `200` `{ "nota": {...} }` |
+| `PATCH /api/notas/:id` | Cambia solo los campos enviados (`titulo`, `contenido`, `latitud`, `longitud`). `latitud` y `longitud` en `null` quitan la ubicación | `200` `{ "nota": {...} }` |
+| `DELETE /api/notas/:id` | Borra la nota | `204` sin cuerpo |
+
+Una nota tiene `id`, `titulo`, `contenido`, `creadaEn` (fecha ISO 8601), `latitud` y `longitud` (`null` si no tiene ubicación). No se expone nada más.
+
+**Errores:** siempre `{ "error": { "codigo", "mensaje", "campos"? } }`, donde `campos` (solo en validación) agrupa los mensajes por campo.
+
+| Estado | `codigo` | Cuándo |
+|---|---|---|
+| `400` | `json_invalido` | El cuerpo está vacío o no es JSON |
+| `401` | `no_autenticado` | Sin sesión válida |
+| `404` | `no_encontrada` | La nota no existe **o es de otro usuario** (no se distingue), o el id no es un entero válido |
+| `413` | `cuerpo_demasiado_grande` | El cuerpo pasa de 256 KiB |
+| `415` | `tipo_no_soportado` | El `Content-Type` no es `application/json` |
+| `422` | `validacion` | Datos inválidos: título o contenido vacíos, título de más de 255 caracteres, coordenadas fuera de rango o incompletas, tipos incorrectos |
+| `500` | `error_interno` | Fallo inesperado (sin detalles internos en la respuesta) |
+
+Ejemplos con `curl` (Git Bash, Linux o macOS). `COOKIE` es `sesion=` seguido del valor de la cookie:
+
+```bash
+COOKIE="sesion=PEGA_AQUI_EL_VALOR"
+U=http://localhost:3000
+
+curl -s -H "Cookie: $COOKIE" $U/api/notas                      # listar
+curl -s -H "Cookie: $COOKIE" "$U/api/notas?q=cafe"             # buscar
+
+curl -s -X POST -H "Cookie: $COOKIE" -H "Content-Type: application/json" \
+  -d '{"titulo":"Comprar pan","contenido":"Integral","latitud":19.4326,"longitud":-99.1332}' \
+  $U/api/notas                                                 # crear (201)
+
+curl -s -H "Cookie: $COOKIE" $U/api/notas/5                    # consultar una
+
+curl -s -X PATCH -H "Cookie: $COOKIE" -H "Content-Type: application/json" \
+  -d '{"titulo":"Comprar pan y leche"}' $U/api/notas/5         # cambiar solo el título
+
+curl -s -X PATCH -H "Cookie: $COOKIE" -H "Content-Type: application/json" \
+  -d '{"latitud":null,"longitud":null}' $U/api/notas/5         # quitar la ubicación
+
+curl -s -i -X DELETE -H "Cookie: $COOKIE" $U/api/notas/5       # borrar (204)
+```
+
+En PowerShell `curl` es un alias de otro comando; usa `Invoke-RestMethod`:
+
+```powershell
+$sesion = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+$sesion.Cookies.Add((New-Object System.Net.Cookie("sesion", "PEGA_AQUI_EL_VALOR", "/", "localhost")))
+$u = "http://localhost:3000/api/notas"
+
+Invoke-RestMethod $u -WebSession $sesion                       # listar
+Invoke-RestMethod $u -Method Post -WebSession $sesion -ContentType "application/json" `
+  -Body '{"titulo":"Desde PowerShell","contenido":"hola"}'     # crear
+```
+
+**Decisiones de seguridad y límites de la API:**
+
+- Una nota de otro usuario responde igual que una inexistente (`404`). Un id que no sea un entero positivo dentro del rango de PostgreSQL (`abc`, `0`, `-1`, `1.5`, `01`, `1e3`, `99999999999`) también es `404`, nunca un error de base de datos.
+- El `Content-Type: application/json` es obligatorio en `POST` y `PATCH`: un formulario HTML de otro sitio no puede enviarlo sin permiso del navegador. La cookie es `SameSite=Lax`, así que tampoco se envía en peticiones entre sitios que modifican datos. No se definen cabeceras CORS: otros orígenes no pueden leer las respuestas desde un navegador.
+- Los campos que no son de la nota (`id`, `usuarioId`, `archivada`) se ignoran: la nota siempre es de quien la crea.
+- Las respuestas llevan `Cache-Control: no-store`.
+- Un método no admitido (por ejemplo `PUT`) responde `405` **sin cuerpo JSON**: lo genera Next.js.
+- `PATCH` lee la nota, aplica los cambios y los guarda en dos pasos (no atómico): dos `PATCH` simultáneos sobre la misma nota pueden pisarse y gana el último.
+- La API no tiene límite de peticiones (el límite de intentos solo protege el inicio de sesión de la web) ni paginación: `GET /api/notas` devuelve todas las notas del usuario.
+- La cookie es cómoda para el navegador pero no para una app nativa; para la versión móvil (etapa 12b) habrá que decidir otra forma de autenticar.
 
 ## Probar la PWA en el celular
 
@@ -107,7 +184,7 @@ No se probó en un celular físico, ni desde el cliente A de la red de máquinas
 
 Corrección de esta etapa: `obtenerUsuarioActual` usaba `new Date()` después de leer la cookie y Next.js 16 lo reportaba en producción; ahora la expiración se compara con `now()` de SQL.
 
-## Verificación realizada (etapas 8 a 11)
+## Verificación realizada (etapas 8 a 12a)
 
 En un PC con Windows, PostgreSQL 17 en Docker y el servidor de desarrollo:
 
@@ -118,6 +195,8 @@ En un PC con Windows, PostgreSQL 17 en Docker y el servidor de desarrollo:
 Qué cubren las pruebas automáticas (`scripts/pruebas.test.ts`): aislamiento entre usuarios (leer, editar y borrar), búsqueda con `%`, `_`, `\`, mayúsculas y acentos, hashes nuevos y antiguos (incluido uno generado por la versión anterior), valores guardados mal formados y el límite de intentos (umbral, ventana de 15 minutos, reinicio y separación por correo e IP).
 
 - **Etapa 11:** el cuelgue se reprodujo en producción y en desarrollo, se aisló la causa con el perfilador de V8 y con un experimento que la confirma, y se comprobó el arreglo con `npm run test:sin-js` (falla con el código anterior y pasa con el nuevo), con la CPU del servidor y con el flujo normal con JavaScript en el navegador. Detalles en la sección siguiente.
+
+- **Etapa 12a:** `npm run test:api` (57 pruebas por HTTP contra `next start`): autenticación (sin cookie, cookie inventada y sesión vencida), crear, validar, listar y buscar, ver, modificar y borrar, aislamiento entre usuarios, ids extremos y métodos no admitidos. Se rompió el código a propósito (sin filtro por usuario; `leerId` sin límites) y las pruebas lo detectaron. Todos los ejemplos de `curl` y de PowerShell de este README se ejecutaron tal cual contra el servidor. Efecto colateral: al probar ids extremos se vio que `/notas/99999999999` provocaba un error de base de datos (`out of range for type integer`) en vez de «Nota no encontrada»; `obtenerNota` y las acciones ahora comparten una sola definición de id válido (`esIdValido`) y hay una prueba en `npm test`.
 
 No se pudo comprobar en el navegador integrado el guardado de la ubicación (el permiso se deniega solo).
 

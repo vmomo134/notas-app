@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test scripts/pruebas.test.ts",
-    "test:sin-js": "node scripts/sin-javascript.mjs"
+    "test:sin-js": "node scripts/sin-javascript.mjs",
+    "test:api": "tsx --test scripts/pruebas-api.test.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

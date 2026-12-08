@@ -92,6 +92,19 @@ describe("aislamiento entre usuarios", () => {
   });
 });
 
+describe("ids de nota inválidos", () => {
+  test("un id fuera de rango o que no es entero positivo es 'no encontrada', no un error de base de datos", async () => {
+    // 2147483647 es el máximo del integer de PostgreSQL; más allá la consulta fallaba
+    for (const id of [0, -1, 1.5, Number.NaN, 2147483648, 99999999999, Number.MAX_SAFE_INTEGER]) {
+      assert.equal(await obtenerNota(idA, id), undefined, `id ${id}`);
+    }
+  });
+
+  test("el id máximo válido se consulta sin error", async () => {
+    assert.equal(await obtenerNota(idA, 2147483647), undefined);
+  });
+});
+
 describe("búsqueda", () => {
   before(async () => {
     const lista = [
